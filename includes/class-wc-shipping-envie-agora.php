@@ -17,6 +17,7 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
     protected $width;
     protected $length;
     protected $saved_logs;
+    protected $delivery_time;
 
     public function __construct($instance_id = 0)
     {
@@ -36,12 +37,14 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
 
         $this->enabled = $this->get_option('enabled');
         $this->title = $this->get_option('title');
+        $this->zip_origin = $this->get_option('zip_origin');
         $this->api_token = $this->get_option('api_token');
         $this->standard_measures = $this->get_option('standard_measures');
         $this->height = $this->get_option('height');
         $this->width = $this->get_option('width');
         $this->length = $this->get_option('length');
         $this->saved_logs = $this->get_option('saved_logs', 'no');
+        $this->delivery_time = $this->get_option('delivery_time', 'no');
 
         add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
     }
@@ -72,6 +75,12 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
                 'type' => 'text',
                 'default' => ''
             ),
+            'delivery_time' => [
+                'title' => 'Mostrar o prazo de entrega',
+                'type' => 'checkbox',
+                'description' => 'Será demonstrado o prazo de entrega junto ao nome do serviço. Exemplo: Pac (via ENVIE AGORA). Entrega em até 5 dia(s) úteis',
+                'default' => 'no'
+            ],
             'standard_measures' => [
                 'title' => 'Medidas padrões',
                 'type' => 'checkbox',
@@ -106,7 +115,7 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
 
     public function calculate_shipping($package = array()): void
     {
-        $origin_zip = preg_replace('/\D/', '', $this->get_option('zip_origin'));
+        $origin_zip = preg_replace('/\D/', '', $this->zip_origin);
         $dest_zip = preg_replace('/\D/', '', $package['destination']['postcode']);
 
         [$max_l, $max_h, $max_w] = $this->get_dimensions();
@@ -127,31 +136,29 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
             'maopropria' => 'N',
         );
 
-        $response = wp_remote_post('https://envieagora.com.br/api/v1/precosprazos', array(
-            'method' => 'POST',
-            'timeout' => 30,
-            'sslverify' => true,
-            'headers' => array(
-                'Accept' => 'application/json',
-                'Content-Type' => 'application/json',
-                'apitoken' => trim($this->api_token)
-            ),
-            'body' => json_encode($body),
-        ));
+        $response = Envie_Agora_Api_Helper::request_post('cotacao', $body, $this->instance_id);
 
         if (is_wp_error($response)) {
-            $this->save_logs('ERRO AO FAZER COTAÇÃO', 'error', $response->get_error_message());
+            if ($this->saved_logs === "yes")
+                Envie_Agora_Api_Helper::save_logs($this->id, 'ERRO AO FAZER COTAÇÃO', 'error', $response->get_error_message());
             return;
         }
 
         $result = json_decode(wp_remote_retrieve_body($response), true);
-        $this->save_logs('COTAÇÃO (REQUEST, RESPONSE): ', 'debug', $body, $result);
+        if ($this->saved_logs === "yes")
+            Envie_Agora_Api_Helper::save_logs($this->id, 'COTAÇÃO (REQUEST, RESPONSE): ', 'debug', $body, $result);
 
-        if (isset($result['data']['precosprazos']) && is_array($result['data']['precosprazos'])) {
-            foreach ($result['data']['precosprazos'] as $opcao) {
+        if (isset($result['data']) && is_array($result['data'])) {
+            foreach ($result['data'] as $opcao) {
+                $label = $opcao['nomeServico'] . " (via ENVIE AGORA)";
+
+                if ($this->delivery_time === "yes" && !empty($opcao['prazoDias'])) {
+                    $label .= ". Entrega em até " . $opcao['prazoDias'] . " dia(s) úteis";
+                }
+
                 $this->add_rate(array(
                     'id' => $this->id . '_' . $opcao['codigoServico'],
-                    'label' => $opcao['nomeServico'] . " (via ENVIE AGORA)",
+                    'label' => $label,
                     'cost' => (float) $opcao['valor'],
                     'package' => $package,
                 ));
@@ -159,7 +166,7 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
         }
     }
 
-    private function get_dimensions($package = array()) : array
+    private function get_dimensions($package = array()): array
     {
         if ($this->standard_measures === "yes") {
             return [$this->length, $this->height, $this->width];
@@ -177,15 +184,18 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
             $p_h = $this->transform_to_cm((float) $product->get_height());
             $p_w = $this->transform_to_cm((float) $product->get_width());
 
-            if ($p_l > $max_l) $max_l = $p_l;
-            if ($p_h > $max_h) $max_h = $p_h;
-            if ($p_w > $max_w) $max_w = $p_w;
+            if ($p_l > $max_l)
+                $max_l = $p_l;
+            if ($p_h > $max_h)
+                $max_h = $p_h;
+            if ($p_w > $max_w)
+                $max_w = $p_w;
         }
 
         return [$max_l, $max_h, $max_w];
     }
 
-    private function get_weight($package = array()) : float
+    private function get_weight($package = array()): float
     {
         $items = $package['contents'] ?? [];
         if (empty($items)) {
@@ -205,7 +215,7 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
         return $this->transform_to_kg($total_weight);
     }
 
-    private function transform_to_kg($weight = 0) : float
+    private function transform_to_kg($weight = 0): float
     {
         if (is_string($weight)) {
             $weight = str_replace(',', '.', trim($weight));
@@ -223,12 +233,12 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
                 $weight /= 35.274;
                 break;
         }
-        
+
         return (float) round($weight, 3);
 
     }
 
-    private function transform_to_cm($dimension = 0) : int
+    private function transform_to_cm($dimension = 0): int
     {
         if (is_string($dimension)) {
             $dimension = str_replace(',', '.', trim($dimension));
@@ -249,28 +259,7 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
                 $dimension *= 91.44;
                 break;
         }
-        
+
         return (int) ceil($dimension);
-    }
-
-    private function save_logs($title = "LOG ENVIE AGORA", $type = "debug", ...$args)
-    {
-        if ($this->saved_logs !== "yes") {
-            return;
-        }
-        $allowed_types = ['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'info', 'debug'];
-        $type = in_array($type, $allowed_types, true) ? $type : 'debug';
-        $logger = wc_get_logger();
-        $context = ['source' => $this->id];
-        $lines = [$title];
-
-        foreach ($args as $a) {
-            if (is_array($a) || is_object($a)) $a = wp_json_encode($a);
-            if ($a === null) $a = 'null';
-
-            $lines[] = $a;
-        }
-
-        $logger->$type(implode("\n", $lines), $context);
     }
 }

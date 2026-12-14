@@ -10,20 +10,46 @@
  */
 
 // Segurança: Impede acesso direto ao arquivo
-if (! defined( 'ABSPATH' )){
+if (!defined('ABSPATH')) {
     exit;
 }
+
+function load_helper()
+{
+    if (!class_exists('Envie_Agora_Api_Helper')) {
+        require_once plugin_dir_path(__FILE__) . 'includes/class-envie-agora-api-helper.php';
+    }
+}
+
 /**
  * Inicializa o método de entrega após o WooCommerce carregar
  */
 
-add_action('woocommerce_shipping_init', 'envie_agora_init_shipping_method');
+add_action('woocommerce_shipping_init', 'envie_agora_init_shipping');
 
-function envie_agora_init_shipping_method() {
-    if ( ! class_exists( 'WC_Envie_Agora_Shipping' ) ) {
-        // Aqui chamamos o arquivo com a lógica da classe que você vai desenvolver
-        require_once plugin_dir_path( __FILE__ ) . 'includes/class-wc-shipping-envie-agora.php';
+function envie_agora_init_shipping()
+{
+    load_helper();
+
+    if (!class_exists('Envie_Agora_Label_Manager')) {
+        require_once plugin_dir_path(__FILE__) . 'includes/class-envie-agora-label.php';
     }
+}
+
+add_action('woocommerce_loaded', 'envie_agora_init_admin_features');
+
+function envie_agora_init_admin_features()
+{
+    if (!is_admin())
+        return;
+
+    load_helper();
+
+    if (!class_exists('Envie_Agora_Label_Manager')) {
+        require_once plugin_dir_path(__FILE__) . 'includes/class-envie-agora-label.php';
+    }
+
+    new Envie_Agora_Label_Manager();
 }
 
 /**
@@ -31,7 +57,8 @@ function envie_agora_init_shipping_method() {
  */
 add_filter('woocommerce_shipping_methods', 'envie_agora_add_method');
 
-function envie_agora_add_method( $methods) {
+function envie_agora_add_method($methods)
+{
     $methods['envie_agora_shipping'] = 'WC_Envie_Agora_Shipping';
     return $methods;
 }
