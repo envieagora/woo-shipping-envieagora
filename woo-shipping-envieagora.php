@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce ENVIE AGORA Shipping
  * Plugin URI : https://github.com/envieagora/woo-shipping-envieagora
- * Description: Integração de cotação de frete da ENVIE AGORA.
+ * Description: O plguin oficial do ENVIE AGORA para WooCommerce, além de aproveitar nossa cotação também tem a opção de enviar os pedidos para geração de etiqueta diretamente
  * Version: 1.0.3
  * Author: Equipe ENVIE AGORA
  * Author URI: https://envieagora.com.br
@@ -14,11 +14,12 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-function load_helper()
+define('ENVIE_AGORA_PLUGIN_DIR', plugin_dir_path(__FILE__));
+
+function load_core()
 {
-    if (!class_exists('Envie_Agora_Api_Helper')) {
-        require_once plugin_dir_path(__FILE__) . 'includes/class-envie-agora-api-helper.php';
-    }
+    require_once ENVIE_AGORA_PLUGIN_DIR . 'includes/util/trait-envie-agora-helper.php';
+    require_once ENVIE_AGORA_PLUGIN_DIR . 'includes/util/class-envie-agora-constants.php';
 }
 
 /**
@@ -29,10 +30,10 @@ add_action('woocommerce_shipping_init', 'envie_agora_init_shipping');
 
 function envie_agora_init_shipping()
 {
-    load_helper();
+    load_core();
 
-    if (!class_exists('Envie_Agora_Label_Manager')) {
-        require_once plugin_dir_path(__FILE__) . 'includes/class-envie-agora-label.php';
+    if (!class_exists('WC_Envie_Agora_Shipping')) {
+        require_once ENVIE_AGORA_PLUGIN_DIR . 'includes/class-wc-shipping-envie-agora.php';
     }
 }
 
@@ -40,13 +41,21 @@ add_action('woocommerce_loaded', 'envie_agora_init_admin_features');
 
 function envie_agora_init_admin_features()
 {
+    load_core();
+
+    if (!class_exists('Envie_Agora_Tracking_Manager')) {
+        require_once ENVIE_AGORA_PLUGIN_DIR . 'includes/class-envie-agora-tracking.php';
+    }
+
+    new Envie_Agora_Tracking_Manager();
+
+
     if (!is_admin())
         return;
 
-    load_helper();
 
     if (!class_exists('Envie_Agora_Label_Manager')) {
-        require_once plugin_dir_path(__FILE__) . 'includes/class-envie-agora-label.php';
+        require_once ENVIE_AGORA_PLUGIN_DIR . 'includes/class-envie-agora-label.php';
     }
 
     new Envie_Agora_Label_Manager();

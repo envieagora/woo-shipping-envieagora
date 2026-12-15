@@ -9,6 +9,7 @@ if (!defined('ABSPATH'))
 
 class WC_Envie_Agora_Shipping extends WC_Shipping_Method
 {
+    use Envie_Agora_Helper;
 
     protected $api_token;
     protected $zip_origin;
@@ -118,7 +119,7 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
         $origin_zip = preg_replace('/\D/', '', $this->zip_origin);
         $dest_zip = preg_replace('/\D/', '', $package['destination']['postcode']);
 
-        [$max_l, $max_h, $max_w] = $this->get_dimensions();
+        [$max_l, $max_h, $max_w] = $this->get_dimensions($package);
 
         $weight = $this->get_weight($package);
         $vd = (float) ($package['contents_cost'] ?? WC()->cart->get_subtotal());
@@ -136,33 +137,41 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
             'maopropria' => 'N',
         );
 
-        $response = Envie_Agora_Api_Helper::request_post('cotacao', $body, $this->instance_id);
+        $response = self::request_post('cotacao', $body, $this->instance_id);
+        $result = json_decode(wp_remote_retrieve_body($response), true);
 
-        if (is_wp_error($response)) {
+        if (!self::verify_success($response)) {
+            $message = $result;
+            if (is_wp_error($response)) {
+                $message = $response->get_error_message();
+            }
+
             if ($this->saved_logs === "yes")
-                Envie_Agora_Api_Helper::save_logs($this->id, 'ERRO AO FAZER COTAÇÃO', 'error', $response->get_error_message());
+                self::save_logs($this->id, 'ERRO AO FAZER COTAÇÃO', 'error', $message);
             return;
         }
 
-        $result = json_decode(wp_remote_retrieve_body($response), true);
         if ($this->saved_logs === "yes")
-            Envie_Agora_Api_Helper::save_logs($this->id, 'COTAÇÃO (REQUEST, RESPONSE): ', 'debug', $body, $result);
+            self::save_logs($this->id, 'COTAÇÃO (REQUEST, RESPONSE): ', 'debug', $body, $result);
 
-        if (isset($result['data']) && is_array($result['data'])) {
-            foreach ($result['data'] as $opcao) {
-                $label = $opcao['nomeServico'] . " (via ENVIE AGORA)";
+        if (!isset($result['data']))
+            return;
 
-                if ($this->delivery_time === "yes" && !empty($opcao['prazoDias'])) {
-                    $label .= ". Entrega em até " . $opcao['prazoDias'] . " dia(s) úteis";
-                }
+        foreach ($result['data'] as $opcao) {
+            $label = $opcao['nomeServico'] . " (via ENVIE AGORA)";
 
-                $this->add_rate(array(
-                    'id' => $this->id . '_' . $opcao['codigoServico'],
-                    'label' => $label,
-                    'cost' => (float) $opcao['valor'],
-                    'package' => $package,
-                ));
+            if ($this->delivery_time === "yes" && !empty($opcao['prazoDias'])) {
+                $label .= ". Entrega em até " . $opcao['prazoDias'] . " dia(s) úteis";
             }
+
+            $this->add_rate(array(
+                'id' => $this->id . '_' . $opcao['codigoServico'],
+                'label' => $label,
+                'cost' => (float) $opcao['valor'],
+                'meta_data' => array(
+                    Envie_Agora_Constants::META_DATA_CODIGO_SERVICO => (string) $opcao['codigoServico'],
+                ),
+            ));
         }
     }
 
@@ -180,9 +189,9 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
 
         foreach ($items as $item) {
             $product = $item['data'];
-            $p_l = $this->transform_to_cm((float) $product->get_length());
-            $p_h = $this->transform_to_cm((float) $product->get_height());
-            $p_w = $this->transform_to_cm((float) $product->get_width());
+            $p_l = self::transform_to_cm((float) $product->get_length());
+            $p_h = self::transform_to_cm((float) $product->get_height());
+            $p_w = self::transform_to_cm((float) $product->get_width());
 
             if ($p_l > $max_l)
                 $max_l = $p_l;
@@ -199,7 +208,7 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
     {
         $items = $package['contents'] ?? [];
         if (empty($items)) {
-            return $this->transform_to_kg((float) WC()->cart->get_cart_contents_weight());
+            return self::transform_to_kg((float) WC()->cart->get_cart_contents_weight());
         }
 
         $total_weight = 0;
@@ -212,54 +221,6 @@ class WC_Envie_Agora_Shipping extends WC_Shipping_Method
         }
 
 
-        return $this->transform_to_kg($total_weight);
-    }
-
-    private function transform_to_kg($weight = 0): float
-    {
-        if (is_string($weight)) {
-            $weight = str_replace(',', '.', trim($weight));
-        }
-        $option = get_option('woocommerce_weight_unit', 'kg');
-
-        switch ($option) {
-            case 'g':
-                $weight /= 1000;
-                break;
-            case 'lbs':
-                $weight /= 2.20462;
-                break;
-            case 'oz':
-                $weight /= 35.274;
-                break;
-        }
-
-        return (float) round($weight, 3);
-
-    }
-
-    private function transform_to_cm($dimension = 0): int
-    {
-        if (is_string($dimension)) {
-            $dimension = str_replace(',', '.', trim($dimension));
-        }
-        $option = get_option('woocommerce_dimension_unit', 'cm');
-
-        switch ($option) {
-            case 'm':
-                $dimension *= 100;
-                break;
-            case 'mm':
-                $dimension /= 10;
-                break;
-            case 'in':
-                $dimension *= 2.54;
-                break;
-            case 'yd':
-                $dimension *= 91.44;
-                break;
-        }
-
-        return (int) ceil($dimension);
+        return self::transform_to_kg($total_weight);
     }
 }
