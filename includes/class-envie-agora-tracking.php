@@ -72,6 +72,8 @@ class Envie_Agora_Tracking_Manager
             'return' => 'ids',
         ));
 
+        self::save_logs("envie-agora-tracking", "PROCESS_ALL_PENDING_TRACKING", 'debug', $orders);
+
         if (empty($orders)) {
             return;
         }

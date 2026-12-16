@@ -112,7 +112,7 @@ class Envie_Agora_Label_Manager
             return false;
         }
 
-        if (empty($order->get_meta(Envie_Agora_Constants::META_DATA_ETIQUETA_ID)))
+        if (!empty($order->get_meta(Envie_Agora_Constants::META_DATA_ETIQUETA_ID)))
             return false;
 
         $codigo_servico = null;
@@ -184,16 +184,14 @@ class Envie_Agora_Label_Manager
         $result = json_decode(wp_remote_retrieve_body($response), true);
 
         if (!self::verify_success($response)) {
-            $message = $result;
-
-            if (is_wp_error($response))
-                $message = $response->get_error_message();
+            $message = is_wp_error($response) ? $response->get_error_message() : $result;
 
             self::save_logs("envie_agora_label", "ERRO AO GERAR ETIQUETA", 'error', $message);
             return false;
         }
 
-        $order->set_meta_data(array(Envie_Agora_Constants::META_DATA_ETIQUETA_ID => $result['etiqueta_id']));
+        $order->update_meta_data(Envie_Agora_Constants::META_DATA_ETIQUETA_ID, $result['etiqueta_id']);
+        $order->save();
 
         return true;
     }
